@@ -18,6 +18,7 @@ from robust_fp.clean_runner import (  # noqa: E402
     checkpoint_has_weights,
     checkpoint_path,
     cached_model_revision,
+    clear_incomplete_checkpoint,
     method_cells,
     model_is_cached,
     read_prompt_file,
@@ -101,10 +102,6 @@ def main():
 
     if not args.score_only:
         missing = [cell for cell in cells if not checkpoint_has_weights(checkpoint_path(cell, args.checkpoints_dir))]
-        for cell in missing:
-            target = checkpoint_path(cell, args.checkpoints_dir)
-            if target.exists():
-                raise SystemExit(f"Checkpoint path exists but has no complete model weights: {target}; refusing to overwrite it.")
         if missing and not args.train_missing:
             print("Missing trained checkpoints. Exact commands (run after installing this repository):", file=sys.stderr)
             for cell in missing:
@@ -118,6 +115,7 @@ def main():
     if not args.score_only:
         missing = [cell for cell in cells if not checkpoint_has_weights(checkpoint_path(cell, args.checkpoints_dir))]
         for cell in missing:
+            clear_incomplete_checkpoint(checkpoint_path(cell, args.checkpoints_dir), args.checkpoints_dir)
             command = train_command(cell, args.checkpoints_dir)
             _run([sys.executable, *command[1:]], ROOT)
             if not checkpoint_has_weights(checkpoint_path(cell, args.checkpoints_dir)):

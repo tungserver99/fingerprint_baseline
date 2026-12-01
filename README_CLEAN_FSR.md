@@ -22,7 +22,7 @@ cd methods/scw_kgw && bash run_clean.sh
 cd ../kgw_neartie && bash run_clean.sh
 ```
 
-Each command trains only its missing checkpoint(s), reuses complete checkpoints and validated generation files, generates the shared 1,000 prompts for the base and that method, then scores N=100, 500, and 1,000. The launchers opt in to downloading the configured Qwen2.5-3B base model when it is not cached. The Qwen model family is fixed by the supplied training configs; changing the base model requires matching configs and checkpoints. Training commands, if needed, are:
+Each command trains only its missing checkpoint(s), reuses complete checkpoints and validated generation files, generates the shared 1,000 prompts for the base and that method, then scores N=100, 500, and 1,000. An incomplete checkpoint directory left by a failed training attempt is removed automatically before retrying that cell. The launchers opt in to downloading the configured Qwen2.5-3B base model when it is not cached. The Qwen model family is fixed by the supplied training configs; changing the base model requires matching configs and checkpoints. Training commands, if needed, are:
 
 ```bash
 python -m robust_fp.train --config configs/qwen2.5-3b/kgw_d4.yaml --output_dir models/Qwen2.5-3B-Instruct_kgw_d4

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 from robust_fp.fsr import read_generation_jsonl, validate_shared_prompts
@@ -35,6 +36,22 @@ def checkpoint_has_weights(path: str | Path) -> bool:
         return False
     patterns = ("model.safetensors", "pytorch_model.bin", "model-*.safetensors", "pytorch_model-*.bin")
     return any(any(path.glob(pattern)) for pattern in patterns)
+
+
+def clear_incomplete_checkpoint(path: str | Path, checkpoints_dir: str | Path) -> bool:
+    """Remove a failed checkpoint output, but only inside its configured root."""
+    path = Path(path)
+    if not (path.exists() or path.is_symlink()) or checkpoint_has_weights(path):
+        return False
+    root = Path(checkpoints_dir).resolve()
+    if path.resolve().parent != root:
+        raise ValueError(f"refusing to remove checkpoint path outside {root}: {path}")
+    print(f"[cleanup] removing incomplete checkpoint output: {path}", flush=True)
+    if path.is_symlink() or not path.is_dir():
+        path.unlink()
+    else:
+        shutil.rmtree(path)
+    return True
 
 
 def train_command(cell: str, checkpoints_dir: Path) -> list[str]:
