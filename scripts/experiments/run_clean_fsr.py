@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -28,7 +29,10 @@ from robust_fp.clean_runner import (  # noqa: E402
 
 def _run(command: list[str], cwd: Path):
     print("+", " ".join(command), flush=True)
-    subprocess.run(command, cwd=cwd, check=True)
+    env = os.environ.copy()
+    src_path = str(ROOT / "src")
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, (src_path, env.get("PYTHONPATH", ""))))
+    subprocess.run(command, cwd=cwd, check=True, env=env)
 
 
 def _utility(args, cells):
