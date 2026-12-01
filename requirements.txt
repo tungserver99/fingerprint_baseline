@@ -8,7 +8,6 @@ tqdm
 numpy
 pyarrow
 # generation
-vllm>=0.10
 bitsandbytes
 # robustness protocol
 llmcompressor>=0.7
