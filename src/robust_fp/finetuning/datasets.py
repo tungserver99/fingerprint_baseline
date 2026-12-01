@@ -17,11 +17,18 @@ directory holding a local copy as parquet (``luciefr*.parquet``, ``alpaca_gpt4.p
 """
 import glob
 import os
+from threading import Lock
 from itertools import chain
 
 from datasets import Dataset, load_dataset
 from strenum import StrEnum
 from transformers import AutoTokenizer
+
+
+# Streaming dataset interleave can tokenize multiple sources on worker threads.
+# Fast tokenizers mutate backend padding/truncation state during calls, so guard
+# all uses of the shared tokenizer instance.
+_TOKENIZER_LOCK = Lock()
 
 
 class DatasetType(StrEnum):
@@ -80,8 +87,9 @@ def min_response_length(example, n_chars: int) -> bool:
 def tokenize_chat(dataset: Dataset, tokenizer: AutoTokenizer, max_length: int):
     """Render conversations with the chat template, padded to ``max_length``; longer ones are dropped."""
     def tokenize(examples):
-        return tokenizer.apply_chat_template(examples["messages"], tokenize=True, max_length=max_length,
-                                             padding="max_length", return_dict=True)
+        with _TOKENIZER_LOCK:
+            return tokenizer.apply_chat_template(examples["messages"], tokenize=True, max_length=max_length,
+                                                 padding="max_length", return_dict=True)
 
     dataset = dataset.map(tokenize, batched=True, remove_columns=dataset.column_names or ["messages"])
     return dataset.filter(lambda x: len(x["input_ids"]) <= max_length)
@@ -90,7 +98,12 @@ def tokenize_chat(dataset: Dataset, tokenizer: AutoTokenizer, max_length: int):
 def pack_text(dataset: Dataset, tokenizer: AutoTokenizer, sequence_length: int):
     """Tokenise the ``text`` column and concatenate the documents into ``sequence_length`` blocks."""
     dataset = dataset.select_columns(["text"])
-    tokenized = dataset.map(lambda ex: tokenizer(ex["text"]), batched=True, remove_columns=["text"])
+
+    def tokenize(examples):
+        with _TOKENIZER_LOCK:
+            return tokenizer(examples["text"])
+
+    tokenized = dataset.map(tokenize, batched=True, remove_columns=["text"])
 
     def group(examples):
         concatenated = {k: list(chain(*examples[k])) for k in examples.keys()}
