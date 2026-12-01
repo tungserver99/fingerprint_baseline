@@ -1,4 +1,5 @@
-transformers>=4.55,<5
+torch>=2.4
+transformers>=4.55
 datasets>=3.0
 accelerate>=1.0
 pydantic>=2.0
@@ -8,6 +9,7 @@ tqdm
 numpy
 pyarrow
 # generation
+vllm>=0.10
 bitsandbytes
 # robustness protocol
 llmcompressor>=0.7
