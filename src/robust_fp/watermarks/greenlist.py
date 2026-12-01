@@ -22,7 +22,7 @@
 At every position a pseudo-random ``gamma`` fraction of the vocabulary is green, seeded by the
 preceding ``context_width`` tokens. The ``simple_1`` scheme seeds the permutation with the
 previous token id multiplied by a fixed key, so the green list of a position is a function of one
-token and the whole partition fits in a ``(|V|, |V|)`` boolean mask.
+token. Rows are bit-packed to avoid storing a full ``(|V|, |V|)`` boolean mask on the GPU.
 """
 from typing import Sized
 
@@ -58,11 +58,21 @@ class GreenList:
         self.device = device
         self.rng = torch.Generator(device=device)
 
-        # masks[h, v]: token v is green after a context whose hash is h (the token id itself for k=1).
-        self.masks = torch.zeros((self.k * self.vocab_size, self.vocab_size), dtype=torch.bool, device=device)
-        for i in tqdm(range(self.masks.shape[0]), desc="green lists", leave=False):
+        # packed_masks[h, byte]: eight green-list membership bits for one context row.
+        self._bytes_per_row = (self.vocab_size + 7) // 8
+        self._packed_masks = torch.zeros(
+            (self.k * self.vocab_size, self._bytes_per_row), dtype=torch.uint8, device=device
+        )
+        for i in tqdm(range(self._packed_masks.shape[0]), desc="green lists", leave=False):
             ctx = torch.tensor([0] * (self.k - 1) + [i], dtype=torch.long, device=device)
-            self.masks[i, self.greenlist_ids(ctx)] = True
+            green_ids = self.greenlist_ids(ctx)
+            byte_ids = torch.div(green_ids, 8, rounding_mode="floor")
+            bit_values = torch.bitwise_left_shift(
+                torch.ones_like(green_ids, dtype=torch.int32), green_ids.remainder(8).to(torch.int32)
+            )
+            packed_row = torch.zeros(self._bytes_per_row, dtype=torch.int32, device=device)
+            packed_row.index_add_(0, byte_ids, bit_values)
+            self._packed_masks[i] = packed_row.to(torch.uint8)
 
         self.special_ids = []
         if tokenizer is not None:
@@ -71,8 +81,22 @@ class GreenList:
                                        if t is not None})
         if self.special_ids and seeding_scheme == "simple_1":
             for t in self.special_ids:
-                self.masks[:, t] = False
-                self.masks[t, :] = False
+                byte_id, bit_id = divmod(t, 8)
+                keep_bits = 0xFF ^ (1 << bit_id)
+                self._packed_masks[:, byte_id] &= keep_bits
+                self._packed_masks[t, :] = 0
+
+    def _unpack_rows(self, hashes: torch.LongTensor) -> torch.BoolTensor:
+        rows = self._packed_masks[hashes.reshape(-1)]
+        token_ids = torch.arange(self.vocab_size, dtype=torch.long, device=self._packed_masks.device)
+        bits = (rows[:, token_ids // 8].to(torch.int16) >> (token_ids % 8)) & 1
+        return bits.bool().reshape(*hashes.shape, self.vocab_size)
+
+    @property
+    def masks(self) -> torch.BoolTensor:
+        """Materialize the full mask for compatibility/debugging; prefer indexed access at scale."""
+        hashes = torch.arange(self._packed_masks.shape[0], device=self._packed_masks.device)
+        return self._unpack_rows(hashes)
 
     def greenlist_ids(self, context: torch.LongTensor) -> torch.LongTensor:
         """Green token ids after ``context`` (its last ``k`` tokens seed the permutation)."""
@@ -89,7 +113,7 @@ class GreenList:
 
     def __getitem__(self, hashes: torch.LongTensor) -> torch.BoolTensor:
         """Green masks ``(..., V)`` for context hashes ``(...)``."""
-        return self.masks[hashes]
+        return self._unpack_rows(hashes)
 
     def widen(self, green: torch.BoolTensor, width: int) -> torch.BoolTensor:
         """``green`` extended to a model logit width larger than the vocabulary, the padding columns red."""
@@ -104,4 +128,7 @@ class GreenList:
 
     def is_green(self, hashes: torch.LongTensor, tokens: torch.LongTensor) -> torch.BoolTensor:
         """Whether ``tokens`` are green after the contexts with hashes ``hashes`` (same shape)."""
-        return self.masks[hashes, tokens]
+        byte_ids = torch.div(tokens, 8, rounding_mode="floor")
+        bit_ids = tokens.remainder(8)
+        values = self._packed_masks[hashes, byte_ids].to(torch.int16)
+        return ((values >> bit_ids) & 1).bool()

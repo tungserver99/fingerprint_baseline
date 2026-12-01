@@ -25,7 +25,6 @@ class DistillationTrainer(Trainer):
 
     def compute_loss(self, model, inputs, return_outputs=False, **kwargs):
         labels = inputs.pop("labels")
-        inputs["labels"] = inputs["input_ids"].clone()
         lambdas, loss_types = self.registry(labels)
 
         outputs = model(**inputs)

@@ -11,7 +11,7 @@ pip install -r requirements.txt
 pip install -e .
 ```
 
-The current green-list implementation materializes a CUDA boolean table of roughly `vocabulary_size²` entries. For a 152k-token vocabulary that alone is about 23 GB (21 GiB), before the Qwen base model or activation memory. The supplied 16 GB GPU cannot run the current detector/trainer as configured; this task deliberately does not start model training, generation, or GPU parity jobs. Use a larger-memory GPU for full reproduction. The Qwen2.5-32B-Instruct PPL oracle needs substantially more than 16 GB in BF16; utility scoring is opt-in and disabled in both launchers.
+The green-list uses an exact bit-packed CUDA table, about 2.9 GiB for a 152k-token vocabulary instead of a 21.5 GiB boolean table. Training still keeps frozen-teacher and trainable-student Qwen models resident, along with activations; a 16 GB GPU is insufficient for the configured full reproduction. The Qwen2.5-32B-Instruct PPL oracle also needs substantially more than 16 GB in BF16; utility scoring is opt-in and disabled in both launchers.
 
 ## Train and evaluate
 
