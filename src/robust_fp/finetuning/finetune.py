@@ -2,6 +2,7 @@
 # Licensed under the Responsible AI SOURCE CODE License, Version 1.1
 # (see LICENSE_CODE).
 
+import inspect
 import zlib
 
 import torch
@@ -53,6 +54,16 @@ def finetune_model(base_model: str, watermark: WatermarkConfiguration, cfg: Fine
         tokenizer.pad_token = tokenizer.eos_token
 
     args = dict(cfg.training_args)
+    if "warmup_ratio" in args and "warmup_ratio" not in inspect.signature(TrainingArguments).parameters:
+        warmup_ratio = args.pop("warmup_ratio")
+        if "warmup_steps" not in args:
+            max_steps = args.get("max_steps", -1)
+            if max_steps <= 0:
+                raise ValueError(
+                    "This Transformers version does not support warmup_ratio; "
+                    "set warmup_steps or a positive max_steps in the training config."
+                )
+            args["warmup_steps"] = int(max_steps * warmup_ratio)
     args.update(output_dir=output_dir, report_to="none")
     training_args = TrainingArguments(**args)
 
