@@ -50,7 +50,7 @@ def scw_repetition_mask(input_ids: torch.Tensor, k: int) -> torch.Tensor:
 def scw_token_counts(
     input_ids: torch.Tensor,
     attention_mask: torch.Tensor,
-    greenlist_masks: torch.Tensor,
+    greenlist_masks,
     k: int,
     gamma: float,
 ) -> dict:
@@ -61,18 +61,29 @@ def scw_token_counts(
         raise ValueError("input_ids and attention_mask must have matching shapes")
     if len(input_ids) <= k:
         return {"G": 0, "T": 0, "eligible_fraction": 1.0}
-    ids = input_ids.to(greenlist_masks.device)
-    attention = attention_mask.to(greenlist_masks.device).bool()
+    # GreenList stores its table bit-packed. Accepting the object itself avoids
+    # materializing its full (context, vocabulary) boolean matrix during SCW
+    # evaluation; keep dense tensors supported for callers and small tests.
+    packed_greenlist = not isinstance(greenlist_masks, torch.Tensor)
+    device = greenlist_masks.device
+    ids = input_ids.to(device)
+    attention = attention_mask.to(device).bool()
     contexts = ids.unfold(0, k, 1).sum(dim=-1)[:-1]
     targets = ids[k:]
     if contexts.numel() != targets.numel():
         raise ValueError("SCW context and target token lengths are inconsistent")
-    if contexts.numel() and int(contexts.max()) >= greenlist_masks.shape[0]:
+    if packed_greenlist:
+        context_count = greenlist_masks.k * greenlist_masks.vocab_size
+        vocab_size = greenlist_masks.vocab_size
+    else:
+        context_count, vocab_size = greenlist_masks.shape
+    if contexts.numel() and int(contexts.max()) >= context_count:
         raise ValueError("token context exceeds this green-list's hash table")
-    if targets.numel() and int(targets.max()) >= greenlist_masks.shape[1]:
+    if targets.numel() and int(targets.max()) >= vocab_size:
         raise ValueError("token ID exceeds this green-list vocabulary")
-    is_green = greenlist_masks[contexts, targets]
-    valid = scw_repetition_mask(input_ids, k)[k:].to(greenlist_masks.device) & attention[k:]
+    is_green = (greenlist_masks.is_green(contexts, targets) if packed_greenlist
+                else greenlist_masks[contexts, targets])
+    valid = scw_repetition_mask(input_ids, k)[k:].to(device) & attention[k:]
     return {
         "G": int((is_green & valid).sum().item()),
         "T": int(valid.sum().item()),

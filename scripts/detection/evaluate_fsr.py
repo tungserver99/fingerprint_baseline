@@ -183,7 +183,7 @@ def _score_scw(args, rows, run, cell, checkpoint, cfg, greenlist, gen_file, reco
         selected = perm[:budget]
         ids = input_ids_all[selected].reshape(-1)
         attention = attention_all[selected].reshape(-1)
-        counts = scw_token_counts(ids, attention, greenlist.masks, greenlist.k, cfg.watermark.config.gamma)
+        counts = scw_token_counts(ids, attention, greenlist, greenlist.k, cfg.watermark.config.gamma)
         records.append(_record(args, cell, checkpoint, "SCW_KGW", "SCW_original", run, budget,
                                cfg.watermark.config.gamma, cfg, gen_file, counts,
                                elapsed=tokenization_elapsed + time.perf_counter() - start))
