@@ -58,12 +58,30 @@ python scripts/detection/reduce_query_budget.py --results results --models llama
 
 **Measure text quality**
 
-Perplexity ratio to the base model under a Qwen2.5-32B-Instruct oracle and the LLM-judge drop, on 500 French WritingPrompts generations; FrenchBench accuracy with lm-eval.
+For the clean French utility comparison (Base, SCW KGW δ=4, Near-Tie q=30 and q=50), run this from the repository root after the three fingerprint checkpoints exist:
 
 ```bash
-python scripts/utility/generate.py --model models/Llama-3.1-8B-Instruct_kgwnt_q50_d4 --cell kgwnt_q50_d4 --out_dir results/utility/llama3.1-8b
-python scripts/utility/score_ppl.py --dir results/utility/llama3.1-8b
-OPENAI_API_KEY=... python scripts/utility/judge.py --files results/utility/llama3.1-8b/comps_*.json --out_dir results/judge/llama3.1-8b
+bash scripts/utility/run_french_eval.sh
+```
+
+The runner reuses validated files and never trains or runs FSR. It generates 500 responses per model with the settings in `scripts/utility/generate.py`, exits each vLLM generation process before loading the BF16 PPL oracle, scores all four response files in one pass, and exports examples. The default oracle is `Qwen/Qwen2.5-14B-Instruct`; to use the BF16 32B oracle on a sufficiently large GPU:
+
+```bash
+bash scripts/utility/run_french_eval.sh --oracle Qwen/Qwen2.5-32B-Instruct
+```
+
+Resume without generation, or export only the manual examples:
+
+```bash
+bash scripts/utility/run_french_eval.sh --score-only
+bash scripts/utility/run_french_eval.sh --examples-only
+```
+
+Results are written to `results/french_utility/`: `comps_base.json`, `comps_scw_kgw_d4.json`, `comps_neartie_q30_d4.json` and `comps_neartie_q50_d4.json` contain all responses; `ppl_stats.json` and index-aligned `ppl_raw.json` contain corpus and per-response PPL; `ppl_comparison.csv` and `ppl_comparison.md` contain corpus PPL ratios and valid sample counts; `ppl_score_metadata.json` and `french_utility_metadata.json` record the oracle, BF16 precision, sample counts and generation settings; `examples_french.html` and `examples_french.md` contain 20 complete prompts/responses for manual review. The example groups are 10 fixed-seed random prompts and 10 prompts with the largest per-response PPL gaps between Base and either Near-Tie model. PPL ratios are comparable only when the same oracle is used.
+
+FrenchBench accuracy with lm-eval:
+
+```bash
 scripts/benchmark/frenchbench.sh models/Llama-3.1-8B-Instruct_kgwnt_q50_d4 results/frenchbench/llama3.1-8b/kgwnt_q50_d4
 ```
 
