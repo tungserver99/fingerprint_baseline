@@ -7,6 +7,7 @@ import argparse
 import csv
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -36,8 +37,8 @@ def _run(command: list[str], cwd: Path):
     subprocess.run(command, cwd=cwd, check=True, env=env)
 
 
-def _utility(args, cells):
-    utility_dir = args.results_dir / "clean_fsr" / "utility"
+def _utility(args, cells, method_results_dir: Path):
+    utility_dir = method_results_dir / "clean_fsr" / "utility"
     for label, model in [("base", args.base_model)] + [
         (cell, str(checkpoint_path(cell, args.checkpoints_dir))) for cell in cells
     ]:
@@ -54,7 +55,7 @@ def _utility(args, cells):
     stats_path = utility_dir / "ppl_stats.json"
     stats = json.loads(stats_path.read_text(encoding="utf-8"))
     base = stats.get("base", {}).get("corpus")
-    ratio_path = args.results_dir / "clean_fsr" / "ppl_ratio.csv"
+    ratio_path = method_results_dir / "clean_fsr" / "ppl_ratio.csv"
     ratio_path.parent.mkdir(parents=True, exist_ok=True)
     with ratio_path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=["cell", "base_corpus_ppl", "cell_corpus_ppl", "ppl_ratio", "n"])
@@ -65,6 +66,21 @@ def _utility(args, cells):
                              "ppl_ratio": values["corpus"] / base if base else "",
                              "n": values.get("n", "")})
     print(f"Utility PPL ratios: {ratio_path}")
+
+
+def _reuse_legacy_generations(legacy_dir: Path, method_dir: Path, labels: list[str], runs: int,
+                              expected_prompts: list[str]):
+    """Copy valid rows from the former shared folder into this method's isolated folder."""
+    for label in labels:
+        old_prefix, new_prefix = legacy_dir / label, method_dir / label
+        if valid_generation_prefix(new_prefix, runs, 1000, expected_prompts):
+            continue
+        if not valid_generation_prefix(old_prefix, runs, 1000, expected_prompts):
+            continue
+        method_dir.mkdir(parents=True, exist_ok=True)
+        for run in range(runs):
+            shutil.copy2(f"{old_prefix}_r{run}.jsonl", f"{new_prefix}_r{run}.jsonl")
+        print(f"[reuse legacy] copied validated generations for {label} into {method_dir}")
 
 
 def main():
@@ -99,6 +115,10 @@ def main():
     cells = method_cells(args.method)
     expected_n = 1000
     prompts = read_prompt_file(args.prompts, expected_n)
+    method_results_dir = args.results_dir / args.method
+    generation_dir = method_results_dir / "clean_fsr" / "generations"
+    _reuse_legacy_generations(args.results_dir / "clean_fsr" / "generations", generation_dir,
+                              ["base", *cells], args.runs, prompts)
 
     if not args.score_only:
         missing = [cell for cell in cells if not checkpoint_has_weights(checkpoint_path(cell, args.checkpoints_dir))]
@@ -122,7 +142,6 @@ def main():
                 raise SystemExit(f"Training command returned without checkpoint weights: {checkpoint_path(cell, args.checkpoints_dir)}")
 
         if not args.generate_only:
-            generation_dir = args.results_dir / "clean_fsr" / "generations"
             generation_dir.mkdir(parents=True, exist_ok=True)
             labels = [("base", args.base_model)] + [
                 (cell, str(checkpoint_path(cell, args.checkpoints_dir))) for cell in cells
@@ -151,6 +170,7 @@ def main():
 
     evaluator = [
         sys.executable, "scripts/detection/evaluate_fsr.py", "--model", args.model_family,
+        "--method", args.method,
         "--base-model", args.base_model, "--configs", str(ROOT / "configs/qwen2.5-3b"),
         "--results", str(args.results_dir), "--checkpoints-dir", str(args.checkpoints_dir),
         "--prompts", str(args.prompts), "--cells", *cells, "--arms", "clean",
@@ -163,7 +183,7 @@ def main():
     if args.utility:
         if not model_is_cached("Qwen/Qwen2.5-32B-Instruct") and not args.allow_model_download:
             raise SystemExit("PPL oracle Qwen/Qwen2.5-32B-Instruct is not cached; pass --allow-model-download to opt in.")
-        _utility(args, cells)
+        _utility(args, cells, method_results_dir)
     elif not args.skip_utility:
         print("Utility PPL skipped by default; pass --utility on a machine with enough memory for the 32B oracle.")
     return 0

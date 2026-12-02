@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Evaluate clean model-level FSR using SCW decisions and method-specific token evidence.
 
-This scores existing ``<label>_r<run>.jsonl`` files under ``results/clean_fsr/generations``;
-it never generates text or loads a fingerprinted checkpoint.
+This scores existing ``<label>_r<run>.jsonl`` files under
+``results/<method>/clean_fsr/generations``; it never generates text or loads a fingerprinted checkpoint.
 """
 
 from __future__ import annotations
@@ -26,7 +26,12 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from robust_fp.fsr import budget_prefix, decision_from_counts  # noqa: E402
 from robust_fp.fsr_verification import missing_verification_modes, scw_token_counts, verification_key  # noqa: E402
-from robust_fp.clean_runner import model_is_cached, preflight_generation_files, read_prompt_file  # noqa: E402
+from robust_fp.clean_runner import (  # noqa: E402
+    method_cells,
+    model_is_cached,
+    preflight_generation_files,
+    read_prompt_file,
+)
 
 
 RUN_FIELDS = [
@@ -91,7 +96,7 @@ def _write_rows(path: Path, fields: list[str], rows: list[dict]):
 
 
 def _persist_records(args, records: list[dict]) -> list[dict]:
-    output_dir = args.results / "clean_fsr"
+    output_dir = args.results / args.method / "clean_fsr"
     records = _merge_existing(output_dir / "fsr_per_run.csv", records)
     _write_rows(output_dir / "fsr_per_run.csv", RUN_FIELDS, records)
     _write_rows(output_dir / "fsr_summary.csv", SUMMARY_FIELDS, _summarize(records))
@@ -99,7 +104,7 @@ def _persist_records(args, records: list[dict]) -> list[dict]:
 
 
 def _merge_existing(path: Path, current: list[dict]) -> list[dict]:
-    """Replace matching run/mode/budget rows while preserving other budgets and methods."""
+    """Replace matching run/mode/budget rows while preserving other rows for this method."""
     def key(row):
         return (row["model"], row["cell"], row["detector_type"], row["verification_mode"],
                 row["run"], row["N"], row["alpha"])
@@ -204,12 +209,13 @@ def _score_native(args, flags, flags_elapsed, run, cell, checkpoint, cfg, detect
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model", default="qwen2.5-3b")
+    ap.add_argument("--method", choices=("scw_kgw", "kgw_neartie"))
     ap.add_argument("--base-model", default="Qwen/Qwen2.5-3B-Instruct")
     ap.add_argument("--configs", type=Path, default=ROOT / "configs/qwen2.5-3b")
     ap.add_argument("--results", type=Path, default=ROOT / "results")
     ap.add_argument("--checkpoints-dir", type=Path, default=ROOT / "models")
     ap.add_argument("--prompts", type=Path, default=ROOT / "data/french_alpaca_1000.json")
-    ap.add_argument("--cells", nargs="+", default=["kgw_d4", "kgwnt_q30_d4", "kgwnt_q50_d4"])
+    ap.add_argument("--cells", nargs="+")
     ap.add_argument("--arms", nargs="+", default=["clean"])
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--budgets", type=lambda s: [int(x) for x in s.split(",")], default=[100, 500, 1000])
@@ -220,6 +226,18 @@ def main():
                     help="allow Transformers to download an absent base model")
     ap.add_argument("--score-only", action="store_true", help="score pre-existing clean generations")
     args = ap.parse_args()
+    if args.method is None:
+        if not args.cells:
+            ap.error("pass --method or --cells belonging to a single method")
+        matching_methods = [method for method in ("scw_kgw", "kgw_neartie")
+                            if set(args.cells).issubset(method_cells(method))]
+        if len(matching_methods) != 1:
+            ap.error("--cells must belong to exactly one method; pass --method to select its result folder")
+        args.method = matching_methods[0]
+    if args.cells is None:
+        args.cells = method_cells(args.method)
+    elif not set(args.cells).issubset(method_cells(args.method)):
+        ap.error(f"cells {args.cells} do not belong to method {args.method}")
     if args.model != "qwen2.5-3b" or args.arms != ["clean"]:
         ap.error("this clean-only evaluator currently supports --model qwen2.5-3b --arms clean")
     if any(n > 1000 or n <= 0 for n in args.budgets) or args.runs <= 0:
@@ -239,7 +257,7 @@ def main():
     if any(c.watermark.config.gamma != gamma or c.watermark.config.seeding_scheme != scheme for c in cell_cfgs.values()):
         raise SystemExit("all cells must share gamma and seeding_scheme for this evaluation")
 
-    generation_dir = args.results / "clean_fsr" / "generations"
+    generation_dir = args.results / args.method / "clean_fsr" / "generations"
     expected_n = 1000
     expected_prompts = read_prompt_file(args.prompts, expected_n)
     rows_by_model_run, generation_errors = preflight_generation_files(
@@ -318,7 +336,7 @@ def main():
                     _score_native(args, flags, flags_elapsed, run, cell, checkpoint, cfg, detector, gen_file, records,
                                   "NearTie_all_tokens_secondary", "all_z")
 
-    output_dir = args.results / "clean_fsr"
+    output_dir = args.results / args.method / "clean_fsr"
     records = _persist_records(args, records)
     metadata = {
         "model_family": args.model, "base_model": args.base_model,

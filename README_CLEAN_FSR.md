@@ -22,7 +22,7 @@ cd methods/scw_kgw && bash run_clean.sh
 cd ../kgw_neartie && bash run_clean.sh
 ```
 
-Each command trains only its missing checkpoint(s), reuses complete checkpoints and validated generation files, generates the shared 1,000 prompts for the base and that method, then scores N=100, 500, and 1,000. An incomplete checkpoint directory left by a failed training attempt is removed automatically before retrying that cell. The launchers opt in to downloading the configured Qwen2.5-3B base model when it is not cached. The Qwen model family is fixed by the supplied training configs; changing the base model requires matching configs and checkpoints. Training commands, if needed, are:
+Each command trains only its missing checkpoint(s), reuses complete checkpoints and validated generation files, generates 1,000 prompts for the base and that method, then scores N=100, 500, and 1,000. Results are isolated under `results/scw_kgw/clean_fsr/` and `results/kgw_neartie/clean_fsr/`. When upgrading from the former shared output folder, valid generations are copied into the matching method folder and reused. An incomplete checkpoint directory left by a failed training attempt is removed automatically before retrying that cell. The launchers opt in to downloading the configured Qwen2.5-3B base model when it is not cached. The Qwen model family is fixed by the supplied training configs; changing the base model requires matching configs and checkpoints. Training commands, if needed, are:
 
 ```bash
 python -m robust_fp.train --config configs/qwen2.5-3b/kgw_d4.yaml --output_dir models/Qwen2.5-3B-Instruct_kgw_d4
@@ -53,14 +53,16 @@ python scripts/experiments/run_clean_fsr.py --method scw_kgw --score-only --util
 python scripts/experiments/run_clean_fsr.py --method kgw_neartie --score-only --utility --allow-model-download
 ```
 
-This writes corpus PPL ratios against the same base-model generations to `results/clean_fsr/ppl_ratio.csv`. Without the oracle, leave utility disabled; no scores are estimated or fabricated.
+This writes corpus PPL ratios against the same base-model generations to `results/<method>/clean_fsr/ppl_ratio.csv`. Without the oracle, leave utility disabled; no scores are estimated or fabricated.
 
 ## Outputs
 
-- `results/clean_fsr/generations/`: one JSONL per model and run.
-- `results/clean_fsr/fsr_per_run.csv`: raw G, T, Z, p-value and binary decision per method/run/budget, plus provenance and elapsed scoring time.
-- `results/clean_fsr/fsr_summary.csv`: successful/scored/attempted runs, FSR, mean/std Z, and observed base false positives.
-- `results/clean_fsr/run_metadata.json`: model family, tokenizer revision, source commit, CUDA/device, key scheme, alpha, budgets, and generation settings.
+- `results/scw_kgw/clean_fsr/` and `results/kgw_neartie/clean_fsr/`: separate output trees for each method.
+- Each method's `generations/`: one JSONL per model and run.
+- Each method's `fsr_per_run.csv`: raw G, T, Z, p-value and binary decision per run/budget, plus provenance and elapsed scoring time.
+- Each method's `fsr_summary.csv`: successful/scored/attempted runs, FSR, mean/std Z, and observed base false positives.
+- Each method's `run_metadata.json`: model family, tokenizer revision, source commit, CUDA/device, key scheme, alpha, budgets, and generation settings.
+- `results/clean_fsr/VERIFIER_PARITY.md`: shared verifier semantics and parity status.
 - `results/clean_fsr/VERIFIER_PARITY.md`: verifier semantics and parity status.
 
 With five runs, one decision changes FSR by 20 percentage points. This is a coarse estimate and the base row has very low power to validate a nominal 0.1% false-positive rate.
